@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Hideg–Meleg Alaprajz</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background-color: #111;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    /* Teljes képernyős térkép-konténer */
+    #map-container {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background: #d8c3a5;
+      cursor: crosshair;
+    }
+
+    /* Alaprajz réteg (SVG vagy feltöltött kép) */
+    #map-content {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #default-svg, #uploaded-img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+      pointer-events: none;
+    }
+
+    #uploaded-img {
+      display: none;
+    }
+
+    /* Interakciós overlay a pingeknek és a célpontnak */
+    #overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    /* Rejtett célpont jelölője (beállításkor és megtaláláskor látható) */
+    .target-dot {
+      position: absolute;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      background: radial-gradient(circle, #ff3b30 30%, #ff9500 100%);
+      border: 3px solid #fff;
+      box-shadow: 0 0 18px rgba(255, 59, 48, 0.9);
+      pointer-events: none;
+      animation: pulse 1.2s infinite ease-in-out;
+    }
+
+    @keyframes pulse {
+      0%, 100% { transform: translate(-50%, -50%) scale(1); }
+      50% { transform: translate(-50%, -50%) scale(1.25); }
+    }
+
+    /* Keresési ping körök */
+    .ping {
+      position: absolute;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      border: 2.5px solid #fff;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+      transition: opacity 0.3s ease;
+    }
+
+    /* Rövid hőfok-villanás középen fent */
+    #temp-flash {
+      position: fixed;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 20px;
+      border-radius: 999px;
+      font-size: 16px;
+      font-weight: 700;
+      color: #fff;
+      background: rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(6px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+      z-index: 20;
+    }
+
+    #temp-flash.show {
+      opacity: 1;
+    }
+
+    /* Alsó gomb-panel: pontosan a rajzod elrendezése */
+    #controls {
+      position: fixed;
+      bottom: 24px;
+      left: 0;
+      right: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      padding: 0 18px;
+      z-index: 30;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+
+    #controls.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(20px);
+    }
+
+    .btn-row {
+      display: flex;
+      width: 100%;
+      max-width: 380px;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .btn {
+      padding: 14px 22px;
+      border: none;
+      border-radius: 14px;
+      font-size: 16px;
+      font-weight: 700;
+      color: #fff;
+      background: rgba(20, 20, 25, 0.88);
+      backdrop-filter: blur(8px);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+      cursor: pointer;
+      transition: transform 0.1s ease, background 0.15s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.95);
+    }
+
+    #btn-new-game {
+      min-width: 160px;
+      background: rgba(0, 122, 255, 0.92);
+    }
+
+    #btn-new-map {
+      flex: 1;
+      background: rgba(52, 58, 64, 0.92);
+    }
+
+    #btn-hide {
+      flex: 1;
+      background: rgba(255, 149, 0, 0.95);
+    }
+
+    #btn-hide:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    #file-input {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="map-container">
+    <div id="map-content">
+      <!-- Beépített, feliratmentes SVG alaprajz a rajzod tájolásában -->
+      <svg id="default-svg" viewBox="0 0 600 900" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="stairGrad" x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stop-color="#2b2d30"/>
+            <stop offset="45%" stop-color="#6e7378"/>
+            <stop offset="100%" stop-color="#e9ecef"/>
+          </linearGradient>
+        </defs>
+
+        <!-- Felső szoba lap -->
+        <rect x="30" y="30" width="540" height="410" rx="6" fill="#f8f9fa" stroke="#b8c0c8" stroke-width="2"/>
+
+        <!-- Lépcső -->
+        <g transform="translate(155, 130)">
+          <rect x="0" y="0" width="110" height="145" rx="4" fill="url(#stairGrad)" stroke="#1f2328" stroke-width="6"/>
+          <line x1="0" y1="36" x2="110" y2="36" stroke="#1f2328" stroke-width="4"/>
+          <line x1="0" y1="72" x2="110" y2="72" stroke="#1f2328" stroke-width="4"/>
+          <line x1="0" y1="108" x2="110" y2="108" stroke="#1f2328" stroke-width="4"/>
+          <circle cx="-18" cy="20" r="3" fill="#dee2e6"/>
+          <circle cx="-18" cy="48" r="4" fill="#adb5bd"/>
+          <circle cx="-18" cy="76" r="5" fill="#6c757d"/>
+          <circle cx="-18" cy="104" r="6" fill="#343a40"/>
+          <circle cx="-18" cy="132" r="7" fill="#212529"/>
+        </g>
+
+        <!-- Jobb felső fürdőszoba fal -->
+        <path d="M 410 30 L 410 215 L 570 215" fill="none" stroke="#1f2328" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+        <g transform="translate(432, 48)">
+          <rect x="0" y="0" width="38" height="16" rx="4" fill="#e9ecef" stroke="#495057" stroke-width="3"/>
+          <ellipse cx="19" cy="30" rx="16" ry="18" fill="#ffffff" stroke="#495057" stroke-width="3"/>
+        </g>
+        <path d="M 505 34 L 566 34 L 566 95 Q 505 95 505 34 Z" fill="#e7f5ff" stroke="#495057" stroke-width="3"/>
+        <g transform="translate(505, 140)">
+          <rect x="0" y="0" width="58" height="58" rx="6" fill="#f1f3f5" stroke="#495057" stroke-width="3"/>
+          <ellipse cx="26" cy="29" rx="16" ry="20" fill="#ffffff" stroke="#495057" stroke-width="2.5"/>
+          <circle cx="48" cy="29" r="3" fill="#495057"/>
+        </g>
+
+        <!-- Alsó szoba lap -->
+        <rect x="30" y="470" width="540" height="400" rx="6" fill="#f8f9fa" stroke="#b8c0c8" stroke-width="2"/>
+
+        <!-- Gardrób -->
+        <g>
+          <rect x="405" y="470" width="165" height="400" fill="#e9ecef"/>
+          <path d="M 405 470 L 405 565 M 405 685 L 405 870" stroke="#1f2328" stroke-width="7" stroke-linecap="round"/>
+          <line x1="487" y1="490" x2="487" y2="850" stroke="#adb5bd" stroke-width="3" stroke-dasharray="10 8"/>
+        </g>
+
+        <!-- Ágy -->
+        <g transform="translate(30, 565)">
+          <rect x="0" y="0" width="235" height="145" rx="6" fill="#dee2e6" stroke="#1f2328" stroke-width="6"/>
+          <rect x="14" y="14" width="44" height="52" rx="8" fill="#ffffff" stroke="#6c757d" stroke-width="2.5"/>
+          <rect x="14" y="79" width="44" height="52" rx="8" fill="#ffffff" stroke="#6c757d" stroke-width="2.5"/>
+          <rect x="70" y="6" width="160" height="133" rx="4" fill="#ced4da" stroke="#6c757d" stroke-width="2"/>
+          <line x1="88" y1="6" x2="88" y2="139" stroke="#ffffff" stroke-width="5"/>
+        </g>
+
+        <!-- Komód -->
+        <g transform="translate(30, 750)">
+          <rect x="0" y="0" width="215" height="120" rx="4" fill="#d3b89b" stroke="#1f2328" stroke-width="6"/>
+          <line x1="16" y1="40" x2="199" y2="40" stroke="#8c6d4d" stroke-width="2"/>
+          <line x1="16" y1="80" x2="199" y2="80" stroke="#8c6d4d" stroke-width="2"/>
+        </g>
+      </svg>
+
+      <img id="uploaded-img" alt="Alaprajz" />
+    </div>
+
+    <div id="overlay"></div>
+  </div>
+
+  <div id="temp-flash"></div>
+
+  <div id="controls">
+    <button id="btn-new-game" class="btn">Új játék</button>
+    <div class="btn-row">
+      <button id="btn-new-map" class="btn">Új térkép</button>
+      <button id="btn-hide" class="btn" disabled>Elrejtés</button>
+    </div>
+  </div>
+
+  <input type="file" id="file-input" accept="image/*" />
+
+  <script>
+    const mapContainer = document.getElementById('map-container');
+    const overlay = document.getElementById('overlay');
+    const controls = document.getElementById('controls');
+    const btnNewGame = document.getElementById('btn-new-game');
+    const btnNewMap = document.getElementById('btn-new-map');
+    const btnHide = document.getElementById('btn-hide');
+    const fileInput = document.getElementById('file-input');
+    const defaultSvg = document.getElementById('default-svg');
+    const uploadedImg = document.getElementById('uploaded-img');
+    const tempFlash = document.getElementById('temp-flash');
+
+    let state = 'setup'; // 'setup' | 'playing' | 'found'
+    let target = null;
+    let targetEl = null;
+    let flashTimer = null;
+    let audioCtx = null;
+
+    function playTone(freq, duration = 0.14, type = 'sine', volume = 0.16) {
+      try {
+        if (!audioCtx) {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (!AudioContextClass) return;
+          audioCtx = new AudioContextClass();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(volume, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + duration + 0.02);
+      } catch (_) {}
+    }
+
+    function playFoundSound() {
+      playTone(523.25, 0.12, 'triangle', 0.18);
+      setTimeout(() => playTone(659.25, 0.12, 'triangle', 0.18), 110);
+      setTimeout(() => playTone(783.99, 0.24, 'triangle', 0.2), 220);
+    }
+
+    function showFlash(text, color = 'rgba(0,0,0,0.7)') {
+      clearTimeout(flashTimer);
+      tempFlash.textContent = text;
+      tempFlash.style.background = color;
+      tempFlash.classList.add('show');
+      flashTimer = setTimeout(() => {
+        tempFlash.classList.remove('show');
+      }, 1400);
+    }
+
+    function clearOverlay() {
+      overlay.innerHTML = '';
+      targetEl = null;
+    }
+
+    function placeTargetDot(xPct, yPct) {
+      if (targetEl) targetEl.remove();
+      const dot = document.createElement('div');
+      dot.className = 'target-dot';
+      dot.style.left = `${xPct * 100}%`;
+      dot.style.top = `${yPct * 100}%`;
+      overlay.appendChild(dot);
+      targetEl = dot;
+    }
+
+    // Szűkített zónák: nehezebb megtalálni a célpontot
+    function getTemperature(distPct) {
+      if (distPct < 2.2) {
+        return { label: 'Megtaláltad!', color: '#34c759', found: true, freq: 880 };
+      } else if (distPct < 6.5) {
+        return { label: 'Forró!', color: '#ff3b30', found: false, freq: 720 };
+      } else if (distPct < 14) {
+        return { label: 'Langyos', color: '#ff9500', found: false, freq: 540 };
+      } else if (distPct < 26) {
+        return { label: 'Hűvös', color: '#30b0c7', found: false, freq: 390 };
+      } else if (distPct < 42) {
+        return { label: 'Hideg', color: '#007aff', found: false, freq: 270 };
+      } else {
+        return { label: 'Jégkorszak', color: '#1d4ed8', found: false, freq: 185 };
+      }
+    }
+
+    mapContainer.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('#controls')) return;
+
+      const rect = mapContainer.getBoundingClientRect();
+      const xPct = (e.clientX - rect.left) / rect.width;
+      const yPct = (e.clientY - rect.top) / rect.height;
+
+      if (state === 'setup') {
+        target = { xPct, yPct };
+        placeTargetDot(xPct, yPct);
+        btnHide.disabled = false;
+        playTone(440, 0.08, 'sine', 0.12);
+      } else if (state === 'playing' && target) {
+        const dx = (xPct - target.xPct) * rect.width;
+        const dy = (yPct - target.yPct) * rect.height;
+        const diag = Math.hypot(rect.width, rect.height);
+        const distPct = (Math.hypot(dx, dy) / diag) * 100;
+
+        const res = getTemperature(distPct);
+
+        const ping = document.createElement('div');
+        ping.className = 'ping';
+        ping.style.left = `${xPct * 100}%`;
+        ping.style.top = `${yPct * 100}%`;
+        const size = res.found ? 26 : 18;
+        ping.style.width = `${size}px`;
+        ping.style.height = `${size}px`;
+        ping.style.backgroundColor = res.color;
+        overlay.appendChild(ping);
+
+        showFlash(res.label, res.color);
+
+        if (res.found) {
+          playFoundSound();
+        } else {
+          playTone(res.freq, 0.15, 'sine', 0.16);
+        }
+
+        if (navigator.vibrate) {
+          navigator.vibrate(res.found ? [80, 50, 120] : 30);
+        }
+
+        if (res.found) {
+          state = 'found';
+          placeTargetDot(target.xPct, target.yPct);
+          controls.classList.remove('hidden');
+        }
+      }
+    });
+
+    btnHide.addEventListener('click', () => {
+      if (!target) return;
+      state = 'playing';
+      clearOverlay();
+      controls.classList.add('hidden');
+      playTone(330, 0.09, 'triangle', 0.12);
+    });
+
+    btnNewGame.addEventListener('click', () => {
+      state = 'setup';
+      target = null;
+      clearOverlay();
+      btnHide.disabled = true;
+      controls.classList.remove('hidden');
+      playTone(392, 0.08, 'sine', 0.12);
+    });
+
+    btnNewMap.addEventListener('click', () => {
+      fileInput.click();
+    });
+
+    fileInput.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        uploadedImg.src = ev.target.result;
+        uploadedImg.style.display = 'block';
+        defaultSvg.style.display = 'none';
+        state = 'setup';
+        target = null;
+        clearOverlay();
+        btnHide.disabled = true;
+        playTone(480, 0.09, 'sine', 0.12);
+      };
+      reader.readAsDataURL(file);
+    });
+  </script>
+</body>
+</html>
